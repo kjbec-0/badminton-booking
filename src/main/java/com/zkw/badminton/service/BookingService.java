@@ -1,9 +1,9 @@
 package com.zkw.badminton.service;
 
-import cn.hutool.core.util.IdUtil;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.zkw.badminton.common.BizException;
 import com.zkw.badminton.common.RedisKeys;
+import com.zkw.badminton.common.SnowflakeIdGenerator;
 import com.zkw.badminton.config.BookingProperties;
 import com.zkw.badminton.dto.GrabBookingRequest;
 import com.zkw.badminton.dto.GrabBookingResponse;
@@ -68,7 +68,7 @@ public class BookingService {
         }
 
         List<Long> orderedSlotIds = slots.stream().map(CourtSlot::getId).toList();
-        long orderId = IdUtil.getSnowflakeNextId();
+        long orderId = SnowflakeIdGenerator.nextId();
 
         // 构造 Lua KEYS: [stockKeys..., bookedKeys..., streamKey]
         List<String> keys = new ArrayList<>(orderedSlotIds.size() * 2 + 1);
