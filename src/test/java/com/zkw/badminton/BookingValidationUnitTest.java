@@ -51,7 +51,7 @@ class BookingValidationUnitTest {
 
     private BookingService newService(BookingProperties props) {
         return new BookingService(courtSlotMapper, bookingOrderMapper, bookingOrderItemMapper,
-                stringRedisTemplate, bookingGrabScript, bookingCancelScript, unlockScript, transactionTemplate, props);
+                stringRedisTemplate, bookingGrabScript, bookingCancelScript, unlockScript, transactionTemplate, props, java.time.Clock.systemDefaultZone());
     }
 
     private CourtSlot slot(long id, long venueId, int courtNo, LocalDate date, int startHour) {

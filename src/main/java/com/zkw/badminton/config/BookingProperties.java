@@ -34,6 +34,11 @@ public class BookingProperties {
     }
 
     @Bean
+    public java.time.Clock clock() {
+        return java.time.Clock.systemDefaultZone();
+    }
+
+    @Bean
     public DefaultRedisScript<Long> bookingGrabScript() {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setLocation(new ClassPathResource("lua/booking_grab.lua"));

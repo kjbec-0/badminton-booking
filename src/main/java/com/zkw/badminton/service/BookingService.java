@@ -49,6 +49,7 @@ public class BookingService {
     private final DefaultRedisScript<Long> unlockScript;
     private final TransactionTemplate transactionTemplate;
     private final BookingProperties properties;
+    private final java.time.Clock clock;
 
     /**
      * 高并发抢场入口：支持 1 小时或连续 2 小时原子预约。
@@ -174,6 +175,20 @@ public class BookingService {
         }
         if (!order.getUserId().equals(userId)) {
             throw new BizException(403, "无权取消他人订单");
+        }
+        // 已开始（开始时间 <= 当前时间）的时段不可取消，避免场地被占用后再退
+        List<Long> activeSlotIds = bookingOrderItemMapper.selectList(
+                        new LambdaQueryWrapper<BookingOrderItem>()
+                                .eq(BookingOrderItem::getOrderId, orderId)
+                                .eq(BookingOrderItem::getStatus, 1))
+                .stream().map(BookingOrderItem::getSlotId).toList();
+        if (!activeSlotIds.isEmpty()) {
+            java.time.LocalDateTime now = java.time.LocalDateTime.now(clock);
+            for (CourtSlot s : courtSlotMapper.selectBatchIds(activeSlotIds)) {
+                if (!s.getSlotDate().atTime(s.getStartHour(), 0).isAfter(now)) {
+                    throw new BizException(409, "订单包含已开始的时段，不可取消");
+                }
+            }
         }
         if (bookingOrderMapper.markCanceled(orderId) == 0) {
             throw new BizException(409, "订单已取消，请勿重复操作");

@@ -58,11 +58,22 @@ class BookingCancelTest {
 
     private final List<String> events = new ArrayList<>();
     private BookingService service;
+    private java.time.Clock clock = java.time.Clock.fixed(
+            java.time.LocalDateTime.of(2026, 12, 22, 10, 30).atZone(java.time.ZoneId.systemDefault()).toInstant(),
+            java.time.ZoneId.systemDefault());
+
+    private com.zkw.badminton.entity.CourtSlot slot(long id, int startHour) {
+        com.zkw.badminton.entity.CourtSlot s = new com.zkw.badminton.entity.CourtSlot();
+        s.setId(id);
+        s.setSlotDate(java.time.LocalDate.of(2026, 12, 22));
+        s.setStartHour(startHour);
+        return s;
+    }
 
     @BeforeEach
     void setUp() {
         service = new BookingService(slotMapper, orderMapper, itemMapper, redis,
-                grabScript, cancelScript, unlockScript, tx, new BookingProperties());
+                grabScript, cancelScript, unlockScript, tx, new BookingProperties(), clock);
     }
 
     private void stubLock(boolean acquired) {
@@ -216,6 +227,39 @@ class BookingCancelTest {
 
         assertEquals(0, resp.getRedisReleasedSlots(), "Redis 少归还只会少卖不会超卖，交由对账发现");
         assertEquals("unlock", events.get(events.size() - 1));
+    }
+
+    @Test
+    void startedSlotCannotBeCanceled() {
+        stubLock(true);
+        stubUnlock();
+        stubTx();
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(order(USER_ID, 1));
+        when(itemMapper.selectList(any())).thenReturn(List.of(item(1L), item(2L)));
+        when(slotMapper.selectBatchIds(any())).thenReturn(List.of(slot(1L, 10), slot(2L, 11)));  // 10:00 已开始
+
+        BizException ex = assertThrows(BizException.class, () -> service.cancel(ORDER_ID, USER_ID));
+
+        assertEquals(409, ex.getCode());
+        verify(orderMapper, never()).markCanceled(anyLong());
+        verify(slotMapper, never()).restoreStock(anyLong());
+        verify(redis, never()).execute(eq(cancelScript), anyList(), any(), any());
+        assertEquals("unlock", events.get(events.size() - 1));
+    }
+
+    @Test
+    void futureSlotCanStillBeCanceled() {
+        stubLock(true);
+        stubUnlock();
+        stubTx();
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(order(USER_ID, 1));
+        when(orderMapper.markCanceled(ORDER_ID)).thenReturn(1);
+        when(itemMapper.selectList(any())).thenReturn(List.of(item(1L)));
+        when(slotMapper.selectBatchIds(any())).thenReturn(List.of(slot(1L, 11)));  // 11:00 未开始
+        when(slotMapper.restoreStock(1L)).thenReturn(1);
+        when(redis.execute(eq(cancelScript), anyList(), any(), any())).thenReturn(1L);
+
+        assertEquals("CANCELED", service.cancel(ORDER_ID, USER_ID).getStatus());
     }
 
     @Test
