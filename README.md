@@ -113,21 +113,6 @@ python scripts/stress_test.py --slot-ids 1,2 --capacity 100 --requests 1000 --co
 
 > 说明：以上为单机、同机压测、仅 1000 次请求的小规模结果，吞吐与延迟受客户端同机争用影响，仅作该环境下的参考，不代表生产容量。
 
-## 运行截图说明
-
-仓库未内置截图文件，按下列清单在本地运行后自行截图并放入 `docs/screenshots/`（可再在此处引用）：
-
-| 建议文件名 | 截取位置 | 要点 |
-| --- | --- | --- |
-| `01-geo-nearby.png` | <http://localhost:8080/> 模块 1 | 按距离升序的附近场馆列表 |
-| `02-cache-penetration.png` | 模块 2「穿透测试」 | 第 1 次回源、第 2/3 次命中空值占位的耗时对比 |
-| `03-grab-and-cancel.png` | 模块 3、4 | 连续 2 小时抢场、订单列表、取消后状态变为「已取消」 |
-| `04-feed-scroll.png` | 模块 5 | 「连发 5 条」后分页加载更多，无重复无遗漏 |
-| `05-reconcile.png` | 模块 6 | 一键对账：超卖 0、重复预约 0、总体通过 |
-| `06-stress-test.png` | 终端 | `scripts/stress_test.py` 的结果输出 |
-
-> 建议把真实压测环境（CPU/内存/并发数）与实测 P99 / QPS 写进简历和报告，并以你本机重跑的结果为准。
-
 ## 关联 GitHub 与 Gitee 双远端
 
 ```powershell
