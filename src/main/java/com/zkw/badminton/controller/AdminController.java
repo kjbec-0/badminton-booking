@@ -29,6 +29,17 @@ public class AdminController {
     private final VenueService venueService;
     private final ReconcileService reconcileService;
     private final StreamOrderConsumer streamOrderConsumer;
+    private final com.zkw.badminton.service.DemoDataService demoDataService;
+
+    @Operation(summary = "演示数据初始化：生成未来 N 天各场馆的标准时段并预热 Redis / GEO（可重复调用）")
+    @PostMapping("/demo/init")
+    public ApiResponse<Map<String, Object>> demoInit(@RequestParam(defaultValue = "7") int days,
+                                                     @RequestParam(defaultValue = "4") int courts) {
+        if (days < 1 || days > 14 || courts < 1 || courts > 8) {
+            throw new BizException(400, "days 需在 1-14，courts 需在 1-8");
+        }
+        return ApiResponse.ok(demoDataService.init(days, courts));
+    }
 
     @Operation(summary = "预热全部时段库存到 Redis")
     @PostMapping("/slots/preload")

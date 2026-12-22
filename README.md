@@ -49,7 +49,9 @@ flowchart LR
 
 > 若在 **cmd.exe** 中执行，需写成 `powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\init_db.ps1`，直接输入 `.ps1` 只会用编辑器打开文件。
 
-启动后访问演示控制台 <http://localhost:8080/>（零构建静态页：GEO 附近场馆、场馆详情与防穿透测试、1h/连续 2h 抢场与取消、约球动态 ZSet 滚动分页、一键对账与 Stream Pending 监控）。
+启动后访问用户端预约平台 <http://localhost:8080/>（零构建静态单页：城市切换、附近场馆检索、7 天场地×时段矩阵选场、连续 2h 预约与登录弹窗、我的订单筛选/取消/一键发约球、约球广场；首次无 GEO 数据时会自动调用 `POST /api/admin/demo/init` 生成演示时段）。
+
+原开发者调试控制台保留在 <http://localhost:8080/console.html>（防穿透测试、同毫秒 Feed 连发、一键对账与 Stream Pending 监控）。
 
 ### 方式一：Docker Compose（推荐）
 

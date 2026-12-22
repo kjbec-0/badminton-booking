@@ -1,0 +1,305 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>羽毛球场馆预约平台 · 演示控制台</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --pri:#2563eb; --ok:#16a34a; --bad:#dc2626; --mute:#6b7280; --bd:#e5e7eb; }
+  * { box-sizing: border-box; }
+  body { margin:0; font:14px/1.5 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif; background:var(--bg); color:#111827; }
+  header { background:#0f172a; color:#fff; padding:14px 24px; }
+  header h1 { margin:0; font-size:18px; }
+  header small { color:#94a3b8; }
+  main { max-width:1280px; margin:18px auto; padding:0 16px; display:grid; grid-template-columns:repeat(auto-fit,minmax(560px,1fr)); gap:16px; }
+  section { background:var(--card); border:1px solid var(--bd); border-radius:10px; padding:14px 16px; }
+  section h2 { margin:0 0 4px; font-size:15px; }
+  section .tip { color:var(--mute); font-size:12px; margin-bottom:10px; }
+  label { display:inline-flex; align-items:center; gap:4px; margin:0 10px 6px 0; color:#374151; }
+  input, select, textarea { padding:5px 8px; border:1px solid #d1d5db; border-radius:6px; font:inherit; }
+  input[type=number], input[type=text] { width:110px; }
+  input.wide, textarea { width:100%; }
+  button { background:var(--pri); color:#fff; border:0; border-radius:6px; padding:6px 12px; cursor:pointer; font:inherit; margin:0 6px 6px 0; }
+  button.sec { background:#475569; }
+  button.warn { background:var(--bad); }
+  button:disabled { opacity:.5; cursor:not-allowed; }
+  table { width:100%; border-collapse:collapse; margin-top:6px; font-size:13px; }
+  th, td { border-bottom:1px solid var(--bd); padding:5px 6px; text-align:left; }
+  th { background:#f9fafb; font-weight:600; }
+  .tag { display:inline-block; padding:0 7px; border-radius:10px; font-size:12px; }
+  .tag.ok { background:#dcfce7; color:#166534; }
+  .tag.bad { background:#fee2e2; color:#991b1b; }
+  .tag.gray { background:#e5e7eb; color:#374151; }
+  .feed { border:1px solid var(--bd); border-radius:8px; padding:8px 10px; margin-top:6px; }
+  .feed b { display:block; }
+  .feed span { color:var(--mute); font-size:12px; }
+  pre.out { background:#0f172a; color:#cbd5e1; border-radius:8px; padding:10px; max-height:240px; overflow:auto; margin:8px 0 0; white-space:pre-wrap; word-break:break-all; font-size:12px; }
+  #log { grid-column:1/-1; }
+  .kv { display:flex; gap:18px; flex-wrap:wrap; margin:6px 0; }
+  .kv div { background:#f9fafb; border:1px solid var(--bd); border-radius:8px; padding:6px 12px; }
+  .kv b { font-size:18px; display:block; }
+</style>
+</head>
+<body>
+<header>
+  <h1>🏸 羽毛球场馆预约平台 · 演示控制台</h1>
+  <small>Spring Boot 3 + Redis（Lua / Stream / GEO / ZSet）+ MySQL 8 &nbsp;|&nbsp; <a href="/swagger-ui.html" style="color:#93c5fd">Swagger UI</a></small>
+</header>
+
+<main>
+  <!-- 0. 初始化 -->
+  <section>
+    <h2>0. 初始化 / 预热</h2>
+    <div class="tip">首次演示先预热时段库存到 Redis 并同步场馆 GEO 索引。</div>
+    <button onclick="adminPost('/api/admin/slots/preload')">预热时段库存 → Redis</button>
+    <button onclick="adminPost('/api/admin/venues/geo-sync')">同步场馆 → Redis GEO</button>
+  </section>
+
+  <!-- 1. GEO -->
+  <section>
+    <h2>1. GEO 附近场馆（按距离升序）</h2>
+    <div class="tip">Redis GEOSEARCH。默认坐标为南京新街口。</div>
+    <label>经度 <input id="lng" type="number" step="0.000001" value="118.784"></label>
+    <label>纬度 <input id="lat" type="number" step="0.000001" value="32.041"></label>
+    <label>半径(km) <input id="radius" type="number" value="30"></label>
+    <button onclick="nearby()">查询附近场馆</button>
+    <table id="nearbyTbl"><thead><tr><th>ID</th><th>场馆</th><th>地址</th><th>单价</th><th>距离</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- 2. CacheClient -->
+  <section>
+    <h2>2. CacheClient 场馆详情 / 防穿透测试</h2>
+    <div class="tip">存在的场馆走「互斥锁重建防击穿」；不存在的 ID 会写入空值占位，第二次请求不再打到 DB。</div>
+    <label>场馆 ID <input id="venueId" type="number" value="1"></label>
+    <button onclick="venueDetail('')">详情（互斥锁防击穿）</button>
+    <button class="sec" onclick="venueDetail('/pass-through')">详情（仅空值防穿透）</button>
+    <button class="warn" onclick="penetrationTest()">穿透测试：连查不存在的 ID 999999 ×3</button>
+    <pre class="out" id="venueOut">（结果）</pre>
+  </section>
+
+  <!-- 3. 抢场 -->
+  <section>
+    <h2>3. 抢场：1 小时 / 连续 2 小时</h2>
+    <div class="tip">勾选 1 个时段=1 小时；勾选同场地相邻 2 个时段=连续 2 小时（原子全成功或全失败）。</div>
+    <label>场馆 ID <input id="slotVenue" type="number" value="1"></label>
+    <label>日期 <input id="slotDate" type="text" placeholder="yyyy-MM-dd" style="width:120px"></label>
+    <label>用户 ID <input id="userId" type="number" value="20001" onchange="authToken=null;$('loginState').textContent='未登录'"></label>
+    <button class="sec" onclick="login()">登录</button> <span class="tip" id="loginState">未登录（操作时会自动登录）</span>
+    <button class="sec" onclick="loadSlots()">加载时段</button>
+    <button onclick="grab()">抢场（已勾选）</button>
+    <table id="slotTbl"><thead><tr><th></th><th>时段ID</th><th>场地</th><th>时间</th><th>价格</th><th>DB 库存</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- 4. 订单与取消 -->
+  <section>
+    <h2>4. 我的订单与取消预约</h2>
+    <div class="tip">抢场成功后订单经 Redis Stream 异步落库，稍等片刻点「刷新订单」。取消会原子归还 DB 与 Redis 库存。</div>
+    <button class="sec" onclick="loadOrders()">刷新订单（当前用户 ID）</button>
+    <table id="orderTbl"><thead><tr><th>订单号</th><th>日期</th><th>场地</th><th>时长</th><th>金额</th><th>状态</th><th></th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <!-- 5. Feed -->
+  <section>
+    <h2>5. 约球动态（ZSet 游标滚动分页）</h2>
+    <div class="tip">发布者 1001 的粉丝为 1002/1003/1004；用粉丝 ID 查看其 ZSet 收件箱，留空查看全局动态。</div>
+    <label>发布者 <input id="feedAuthor" type="number" value="1001"></label>
+    <label>场馆 <input id="feedVenue" type="number" value="1"></label><br>
+    <input class="wide" id="feedTitle" type="text" placeholder="标题" value="今晚 19 点双打缺 1 人" style="margin-bottom:6px"><br>
+    <input class="wide" id="feedContent" type="text" placeholder="内容" value="中羽 3.5 级，AA 场费" style="margin-bottom:6px"><br>
+    <button onclick="publishFeed()">发布动态</button>
+    <button class="sec" onclick="burstFeeds()">连发 5 条（制造同毫秒数据）</button>
+    <hr style="border:0;border-top:1px solid var(--bd)">
+    <label>读者 ID <input id="feedReader" type="text" value="1002" placeholder="留空=全局"></label>
+    <label>每页 <input id="feedCount" type="number" value="3" min="1" max="50"></label>
+    <button onclick="scrollFeed(true)">从头加载</button>
+    <button class="sec" id="moreBtn" onclick="scrollFeed(false)" disabled>加载更多</button>
+    <div class="tip" id="cursorInfo">游标：未开始</div>
+    <div id="feedList"></div>
+  </section>
+
+  <!-- 6. 对账 -->
+  <section>
+    <h2>6. 一键对账 / Stream Pending 监控</h2>
+    <div class="tip">校验 total = DB 剩余 + 有效订单 = Redis 剩余 + 有效订单，且重复预约对数为 0。</div>
+    <button onclick="reconcile()">一键对账</button>
+    <button class="sec" onclick="pending()">查看 Stream Pending</button>
+    <label><input type="checkbox" id="autoPending" onchange="togglePending()"> 每 2s 自动刷新 Pending</label>
+    <div class="kv" id="reconKv"></div>
+    <div class="kv" id="pendKv"></div>
+    <table id="reconTbl" style="display:none"><thead><tr><th>时段</th><th>总库存</th><th>DB 剩余</th><th>Redis 剩余</th><th>有效订单</th><th>重复对</th><th>结果</th></tr></thead><tbody></tbody></table>
+  </section>
+
+  <section id="log">
+    <h2>请求日志</h2>
+    <pre class="out" id="logOut"></pre>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today = new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
+$('slotDate').value = today;
+
+function log(line) {
+  const el = $('logOut');
+  el.textContent = `[${new Date().toLocaleTimeString()}] ${line}\n` + el.textContent;
+}
+
+// 雪花订单 ID 超过 JS 安全整数，后端对超范围 Long 输出字符串；这里统一按字符串处理 orderId，避免精度丢失
+async function api(method, url, body) {
+  const t0 = performance.now();
+  const headers = body ? {'Content-Type': 'application/json'} : {};
+  if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+  const resp = await fetch(url, {
+    method,
+    headers,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  let json = null;
+  try { json = await resp.json(); } catch (e) { /* ignore */ }
+  const ms = (performance.now() - t0).toFixed(1);
+  log(`${method} ${url} -> HTTP ${resp.status} (${ms}ms) ${json ? (json.message || '') : ''}`);
+  return { status: resp.status, ok: resp.ok, body: json, ms };
+}
+const show = (id, obj) => { $(id).textContent = typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2); };
+
+async function adminPost(url) {
+  const r = await api('POST', url);
+  log(JSON.stringify(r.body?.data));
+}
+
+async function nearby() {
+  const q = `lng=${$('lng').value}&lat=${$('lat').value}&radiusKm=${$('radius').value}&limit=10`;
+  const r = await api('GET', `/api/venues/nearby?${q}`);
+  const rows = (r.body?.data || []).map(d =>
+    `<tr><td>${esc(d.venue.id)}</td><td>${esc(d.venue.name)}</td><td>${esc(d.venue.address)}</td><td>¥${esc(d.venue.pricePerHr)}</td><td>${(d.distanceMeters/1000).toFixed(2)} km</td></tr>`);
+  $('nearbyTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="5">无结果（请先执行「同步场馆 → Redis GEO」）</td></tr>';
+}
+
+async function venueDetail(suffix) {
+  const r = await api('GET', `/api/venues/${$('venueId').value}${suffix}`);
+  show('venueOut', `HTTP ${r.status}  ${r.ms}ms\n` + JSON.stringify(r.body, null, 2));
+}
+async function penetrationTest() {
+  const lines = [];
+  for (let i = 1; i <= 3; i++) {
+    const r = await api('GET', '/api/venues/999999/pass-through');
+    lines.push(`第 ${i} 次：HTTP ${r.status}，耗时 ${r.ms} ms${i === 1 ? '（回源 DB，写入空值占位）' : '（命中空值占位，不再访问 DB）'}`);
+  }
+  show('venueOut', lines.join('\n'));
+}
+
+async function loadSlots() {
+  const r = await api('GET', `/api/venues/${$('slotVenue').value}/slots?date=${$('slotDate').value}`);
+  const rows = (r.body?.data || []).map(s =>
+    `<tr><td><input type="checkbox" class="slotChk" value="${esc(s.id)}"></td><td>${esc(s.id)}</td><td>${esc(s.courtNo)} 号场</td><td>${esc(s.startHour)}:00-${esc(s.endHour)}:00</td><td>¥${esc(s.price)}</td><td>${esc(s.stock)}/${esc(s.totalStock)}</td></tr>`);
+  $('slotTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="6">该日期无时段</td></tr>';
+}
+// 演示级登录：按用户 ID 换取 token，之后预约/取消/发动态都带 Authorization 头
+let authToken = null;
+async function login() {
+  authToken = null;
+  const r = await api('POST', '/api/auth/login', { userId: Number($('userId').value) });
+  if (r.ok) { authToken = r.body.data.token; $('loginState').textContent = '已登录：用户 ' + r.body.data.userId; }
+  else { $('loginState').textContent = '登录失败：' + (r.body?.message || r.status); }
+}
+
+async function grab() {
+  if (!authToken) await login();
+  const ids = [...document.querySelectorAll('.slotChk:checked')].map(c => Number(c.value));
+  if (!ids.length) { alert('请先勾选 1 或 2 个时段'); return; }
+  const r = await api('POST', '/api/bookings', { userId: Number($('userId').value), slotIds: ids });
+  log('抢场结果：' + JSON.stringify(r.body));
+  alert(r.ok ? `已受理（订单号 ${r.body.data.orderId}），异步落库中，稍后点「刷新订单」` : `失败：${r.body?.message}`);
+  if (r.ok) setTimeout(loadOrders, 1500);
+}
+
+async function loadOrders() {
+  if (!authToken) await login();
+  const uid = $('userId').value;
+  const r = await api('GET', `/api/bookings/user/${uid}`);
+  const rows = (r.body?.data || []).map(o => {
+    const canceled = o.status === 2;
+    return `<tr><td>${esc(o.id)}</td><td>${esc(o.slotDate)}</td><td>${esc(o.courtNo)} 号</td><td>${esc(o.slotCount)}h</td><td>¥${esc(o.totalAmount)}</td>` +
+      `<td><span class="tag ${canceled ? 'gray' : 'ok'}">${canceled ? '已取消' : '已确认'}</span></td>` +
+      `<td>${canceled ? '' : `<button class="warn" onclick="cancelOrder('${esc(o.id)}')">取消</button>`}</td></tr>`;
+  });
+  $('orderTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="7">暂无订单</td></tr>';
+}
+async function cancelOrder(orderId) {
+  if (!confirm('确认取消订单 ' + orderId + '？')) return;
+  const r = await api('DELETE', `/api/bookings/${orderId}`);
+  alert(r.ok ? '已取消并归还库存：' + JSON.stringify(r.body.data) : `失败：${r.body?.message}`);
+  loadOrders(); loadSlots();
+}
+
+async function publishFeed(silent) {
+  await ensureLoginAs($('feedAuthor').value);
+  const r = await api('POST', '/api/feeds', {
+    userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
+    title: $('feedTitle').value, content: $('feedContent').value
+  });
+  if (!silent) log('动态已发布：' + JSON.stringify(r.body?.data));
+  return r;
+}
+async function burstFeeds() {
+  await ensureLoginAs($('feedAuthor').value);
+  await Promise.all([1,2,3,4,5].map(i => api('POST', '/api/feeds', {
+    userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
+    title: `并发动态 #${i}`, content: '同一时刻并发发布，用于验证同毫秒 offset'
+  })));
+}
+
+async function ensureLoginAs(uid) {
+  $('userId').value = uid;  // 发布者即当前登录用户
+  await login();
+}
+
+let cursor = { maxTime: null, offset: 0 };
+async function scrollFeed(reset) {
+  if (reset) { cursor = { maxTime: null, offset: 0 }; $('feedList').innerHTML = ''; }
+  const reader = $('feedReader').value.trim();
+  let url = `/api/feeds/scroll?count=${$('feedCount').value}&offset=${cursor.offset}`;
+  if (reader) url += `&userId=${reader}`;
+  if (cursor.maxTime) url += `&maxTime=${cursor.maxTime}`;
+  const r = await api('GET', url);
+  const d = r.body?.data;
+  if (!d) return;
+  $('feedList').insertAdjacentHTML('beforeend', d.list.map(p =>
+    `<div class="feed"><b>${esc(p.title)}</b>${esc(p.content)}<br><span>#${esc(p.id)} · 用户 ${esc(p.userId)} · 场馆 ${esc(p.venueId)} · ${esc(p.createdAt)}</span></div>`).join(''));
+  cursor = { maxTime: d.minTime, offset: d.offset };
+  $('moreBtn').disabled = !d.hasMore;
+  $('cursorInfo').textContent = `游标：maxTime=${d.minTime}, offset=${d.offset}, hasMore=${d.hasMore}`;
+}
+
+async function reconcile() {
+  const r = await api('GET', '/api/admin/reconcile');
+  const d = r.body?.data; if (!d) return;
+  $('reconKv').innerHTML =
+    `<div><b>${d.totalSlots}</b>时段总数</div>` +
+    `<div><b style="color:${d.unbalancedSlots ? 'var(--bad)' : 'var(--ok)'}">${d.unbalancedSlots}</b>不平衡时段</div>` +
+    `<div><b style="color:${d.totalOversell ? 'var(--bad)' : 'var(--ok)'}">${d.totalOversell}</b>超卖数量</div>` +
+    `<div><b style="color:${d.totalDuplicates ? 'var(--bad)' : 'var(--ok)'}">${d.totalDuplicates}</b>重复预约对</div>` +
+    `<div><b style="color:${d.allBalanced ? 'var(--ok)' : 'var(--bad)'}">${d.allBalanced ? '通过 ✅' : '异常 ❌'}</b>总体结论</div>`;
+  $('reconTbl').style.display = '';
+  $('reconTbl').querySelector('tbody').innerHTML = d.items.map(i =>
+    `<tr><td>#${esc(i.slotId)} (${esc(i.slotDate)} ${esc(i.startHour)}:00)</td><td>${esc(i.totalStock)}</td><td>${esc(i.dbRemainingStock)}</td><td>${esc(i.redisRemainingStock ?? '未预热')}</td><td>${esc(i.activeOrderItems)}</td><td>${esc(i.duplicatePairs)}</td>` +
+    `<td><span class="tag ${i.balanced ? 'ok' : 'bad'}">${i.balanced ? 'OK' : esc(i.note)}</span></td></tr>`).join('');
+}
+async function pending() {
+  const r = await api('GET', '/api/admin/stream/pending');
+  const d = r.body?.data; if (!d) return;
+  $('pendKv').innerHTML = `<div><b style="color:${d.pendingCount ? 'var(--bad)' : 'var(--ok)'}">${esc(d.pendingCount ?? '-')}</b>Pending 消息数</div>` +
+    `<div><b style="font-size:13px">${esc(d.streamKey)}</b>Stream</div><div><b style="font-size:13px">${esc(d.group)}</b>Consumer Group</div>`;
+}
+let pendTimer = null;
+function togglePending() {
+  clearInterval(pendTimer);
+  if ($('autoPending').checked) { pending(); pendTimer = setInterval(pending, 2000); }
+}
+
+loadSlots();
+</script>
+</body>
+</html>
