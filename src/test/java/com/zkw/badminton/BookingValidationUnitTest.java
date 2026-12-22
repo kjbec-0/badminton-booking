@@ -46,6 +46,13 @@ class BookingValidationUnitTest {
     @Mock ValueOperations<String, String> valueOperations;
     @Mock DefaultRedisScript<Long> bookingGrabScript;
     @Mock DefaultRedisScript<Long> unlockScript;
+    @Mock DefaultRedisScript<Long> bookingCancelScript;
+    @Mock org.springframework.transaction.support.TransactionTemplate transactionTemplate;
+
+    private BookingService newService(BookingProperties props) {
+        return new BookingService(courtSlotMapper, bookingOrderMapper, bookingOrderItemMapper,
+                stringRedisTemplate, bookingGrabScript, bookingCancelScript, unlockScript, transactionTemplate, props);
+    }
 
     private CourtSlot slot(long id, long venueId, int courtNo, LocalDate date, int startHour) {
         CourtSlot s = new CourtSlot();
@@ -64,10 +71,7 @@ class BookingValidationUnitTest {
     @Test
     void consecutiveTwoHourSlotsShouldExecuteSingleLuaWithOrderedKeys() {
         BookingProperties props = new BookingProperties();
-        BookingService service = new BookingService(
-                courtSlotMapper, bookingOrderMapper, bookingOrderItemMapper,
-                stringRedisTemplate, bookingGrabScript, props
-        );
+        BookingService service = newService(props);
         LocalDate today = LocalDate.of(2026, 12, 21);
         when(courtSlotMapper.selectBatchIds(List.of(1L, 2L)))
                 .thenReturn(new java.util.ArrayList<>(List.of(
@@ -96,10 +100,7 @@ class BookingValidationUnitTest {
 
     @Test
     void nonConsecutiveSlotsShouldBeRejectedBeforeRedis() {
-        BookingService service = new BookingService(
-                courtSlotMapper, bookingOrderMapper, bookingOrderItemMapper,
-                stringRedisTemplate, bookingGrabScript, new BookingProperties()
-        );
+        BookingService service = newService(new BookingProperties());
         LocalDate today = LocalDate.of(2026, 12, 21);
         when(courtSlotMapper.selectBatchIds(List.of(1L, 3L)))
                 .thenReturn(new java.util.ArrayList<>(List.of(
@@ -118,10 +119,7 @@ class BookingValidationUnitTest {
 
     @Test
     void luaDuplicateAndSoldOutShouldThrow409() {
-        BookingService service = new BookingService(
-                courtSlotMapper, bookingOrderMapper, bookingOrderItemMapper,
-                stringRedisTemplate, bookingGrabScript, new BookingProperties()
-        );
+        BookingService service = newService(new BookingProperties());
         LocalDate today = LocalDate.of(2026, 12, 21);
         when(courtSlotMapper.selectBatchIds(List.of(1L)))
                 .thenReturn(new java.util.ArrayList<>(List.of(slot(1L, 1L, 1, today, 18))));

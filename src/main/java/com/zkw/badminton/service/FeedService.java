@@ -95,6 +95,12 @@ public class FeedService {
                 .filter(p -> p != null)
                 .toList();
 
+        // 同毫秒 tie-breaking：若本页全部元素的分数都等于请求游标 max（即上一页末尾同分数的元素还没翻完），
+        // 下一页 offset 必须在「本次 offset」基础上累加，否则会重复读取已返回的同毫秒数据。
+        if (minTime == max) {
+            nextOffset += offset;
+        }
+
         boolean hasMore = tuples.size() >= count;
         return new ScrollResultDTO<>(ordered, minTime, nextOffset, hasMore);
     }

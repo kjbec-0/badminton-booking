@@ -69,9 +69,12 @@ CREATE TABLE IF NOT EXISTS `tb_booking_order_item` (
     `start_hour` TINYINT        NOT NULL COMMENT '开始小时',
     `price`      DECIMAL(10, 2) NOT NULL COMMENT '单价',
     `status`     TINYINT        NOT NULL DEFAULT 1 COMMENT '1有效 2已取消',
+    -- 生成列：仅有效明细为 1，已取消为 NULL；MySQL 唯一索引允许多个 NULL，
+    -- 因此「同一用户同一时段」同一时刻只能有 1 条有效记录，但取消后可重新预约（保留历史取消记录）。
+    `active_flag` TINYINT       GENERATED ALWAYS AS (IF(`status` = 1, 1, NULL)) STORED COMMENT '有效标记(生成列)',
     `created_at` DATETIME       NOT NULL DEFAULT CURRENT_TIMESTAMP,
     PRIMARY KEY (`id`),
-    UNIQUE KEY `uk_user_slot_active` (`user_id`, `slot_id`),
+    UNIQUE KEY `uk_user_slot_active` (`user_id`, `slot_id`, `active_flag`),
     KEY `idx_order_id` (`order_id`),
     KEY `idx_slot_status` (`slot_id`, `status`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COMMENT='预约订单明细表';

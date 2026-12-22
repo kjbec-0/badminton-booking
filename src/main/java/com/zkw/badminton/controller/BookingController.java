@@ -1,6 +1,7 @@
 package com.zkw.badminton.controller;
 
 import com.zkw.badminton.common.ApiResponse;
+import com.zkw.badminton.dto.CancelBookingResponse;
 import com.zkw.badminton.dto.GrabBookingRequest;
 import com.zkw.badminton.dto.GrabBookingResponse;
 import com.zkw.badminton.entity.BookingOrder;
@@ -11,11 +12,13 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -34,6 +37,12 @@ public class BookingController {
     public ResponseEntity<ApiResponse<GrabBookingResponse>> grab(@Valid @RequestBody GrabBookingRequest req) {
         GrabBookingResponse resp = bookingService.grab(req);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok("已受理，异步落库中", resp));
+    }
+
+    @Operation(summary = "原子取消预约并归还库存（分布式锁 + 事务 + Lua，防双退）。演示环境无登录态，用 userId 参数校验订单归属")
+    @DeleteMapping("/{orderId}")
+    public ApiResponse<CancelBookingResponse> cancel(@PathVariable Long orderId, @RequestParam Long userId) {
+        return ApiResponse.ok("已取消并归还库存", bookingService.cancel(orderId, userId));
     }
 
     @Operation(summary = "查询订单及明细")

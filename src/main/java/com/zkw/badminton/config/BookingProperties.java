@@ -42,6 +42,14 @@ public class BookingProperties {
     }
 
     @Bean
+    public DefaultRedisScript<Long> bookingCancelScript() {
+        DefaultRedisScript<Long> script = new DefaultRedisScript<>();
+        script.setLocation(new ClassPathResource("lua/booking_cancel.lua"));
+        script.setResultType(Long.class);
+        return script;
+    }
+
+    @Bean
     public DefaultRedisScript<Long> unlockScript() {
         DefaultRedisScript<Long> script = new DefaultRedisScript<>();
         script.setLocation(new ClassPathResource("lua/unlock.lua"));
