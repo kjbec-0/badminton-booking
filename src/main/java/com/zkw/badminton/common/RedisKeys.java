@@ -16,6 +16,12 @@ public final class RedisKeys {
     public static final String FEED_GLOBAL_KEY    = "feed:global";
     public static final String FEED_INBOX_PREFIX  = "feed:inbox:";
 
+    public static final String AUTH_TOKEN_PREFIX  = "auth:token:";
+
+    public static String authToken(String token) {
+        return AUTH_TOKEN_PREFIX + token;
+    }
+
     public static String venueCache(Long venueId) {
         return VENUE_CACHE_PREFIX + venueId;
     }

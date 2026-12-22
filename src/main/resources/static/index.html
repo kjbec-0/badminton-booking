@@ -83,7 +83,8 @@
     <div class="tip">勾选 1 个时段=1 小时；勾选同场地相邻 2 个时段=连续 2 小时（原子全成功或全失败）。</div>
     <label>场馆 ID <input id="slotVenue" type="number" value="1"></label>
     <label>日期 <input id="slotDate" type="text" placeholder="yyyy-MM-dd" style="width:120px"></label>
-    <label>用户 ID <input id="userId" type="number" value="20001"></label>
+    <label>用户 ID <input id="userId" type="number" value="20001" onchange="authToken=null;$('loginState').textContent='未登录'"></label>
+    <button class="sec" onclick="login()">登录</button> <span class="tip" id="loginState">未登录（操作时会自动登录）</span>
     <button class="sec" onclick="loadSlots()">加载时段</button>
     <button onclick="grab()">抢场（已勾选）</button>
     <table id="slotTbl"><thead><tr><th></th><th>时段ID</th><th>场地</th><th>时间</th><th>价格</th><th>DB 库存</th></tr></thead><tbody></tbody></table>
@@ -148,9 +149,11 @@ function log(line) {
 // 雪花订单 ID 超过 JS 安全整数，后端对超范围 Long 输出字符串；这里统一按字符串处理 orderId，避免精度丢失
 async function api(method, url, body) {
   const t0 = performance.now();
+  const headers = body ? {'Content-Type': 'application/json'} : {};
+  if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
   const resp = await fetch(url, {
     method,
-    headers: body ? {'Content-Type': 'application/json'} : {},
+    headers,
     body: body ? JSON.stringify(body) : undefined
   });
   let json = null;
@@ -193,7 +196,17 @@ async function loadSlots() {
     `<tr><td><input type="checkbox" class="slotChk" value="${esc(s.id)}"></td><td>${esc(s.id)}</td><td>${esc(s.courtNo)} 号场</td><td>${esc(s.startHour)}:00-${esc(s.endHour)}:00</td><td>¥${esc(s.price)}</td><td>${esc(s.stock)}/${esc(s.totalStock)}</td></tr>`);
   $('slotTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="6">该日期无时段</td></tr>';
 }
+// 演示级登录：按用户 ID 换取 token，之后预约/取消/发动态都带 Authorization 头
+let authToken = null;
+async function login() {
+  authToken = null;
+  const r = await api('POST', '/api/auth/login', { userId: Number($('userId').value) });
+  if (r.ok) { authToken = r.body.data.token; $('loginState').textContent = '已登录：用户 ' + r.body.data.userId; }
+  else { $('loginState').textContent = '登录失败：' + (r.body?.message || r.status); }
+}
+
 async function grab() {
+  if (!authToken) await login();
   const ids = [...document.querySelectorAll('.slotChk:checked')].map(c => Number(c.value));
   if (!ids.length) { alert('请先勾选 1 或 2 个时段'); return; }
   const r = await api('POST', '/api/bookings', { userId: Number($('userId').value), slotIds: ids });
@@ -203,6 +216,7 @@ async function grab() {
 }
 
 async function loadOrders() {
+  if (!authToken) await login();
   const uid = $('userId').value;
   const r = await api('GET', `/api/bookings/user/${uid}`);
   const rows = (r.body?.data || []).map(o => {
@@ -215,12 +229,13 @@ async function loadOrders() {
 }
 async function cancelOrder(orderId) {
   if (!confirm('确认取消订单 ' + orderId + '？')) return;
-  const r = await api('DELETE', `/api/bookings/${orderId}?userId=${$('userId').value}`);
+  const r = await api('DELETE', `/api/bookings/${orderId}`);
   alert(r.ok ? '已取消并归还库存：' + JSON.stringify(r.body.data) : `失败：${r.body?.message}`);
   loadOrders(); loadSlots();
 }
 
 async function publishFeed(silent) {
+  await ensureLoginAs($('feedAuthor').value);
   const r = await api('POST', '/api/feeds', {
     userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
     title: $('feedTitle').value, content: $('feedContent').value
@@ -229,10 +244,16 @@ async function publishFeed(silent) {
   return r;
 }
 async function burstFeeds() {
+  await ensureLoginAs($('feedAuthor').value);
   await Promise.all([1,2,3,4,5].map(i => api('POST', '/api/feeds', {
     userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
     title: `并发动态 #${i}`, content: '同一时刻并发发布，用于验证同毫秒 offset'
   })));
+}
+
+async function ensureLoginAs(uid) {
+  $('userId').value = uid;  // 发布者即当前登录用户
+  await login();
 }
 
 let cursor = { maxTime: null, offset: 0 };

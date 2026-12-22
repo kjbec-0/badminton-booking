@@ -19,14 +19,17 @@ try {
     Write-Host "不存在场馆已返回 404 并写入空值占位防穿透。" -ForegroundColor Green
 }
 
-Write-Host "`n[4] 抢场连续 2 小时（slotIds=[1,2]）..." -ForegroundColor Cyan
+Write-Host "`n[4] 演示登录 + 抢场连续 2 小时（slotIds=[1,2]）..." -ForegroundColor Cyan
+$login = Invoke-RestMethod -Method Post "$BaseUrl/api/auth/login" -ContentType "application/json" -Body (@{ userId = 20001 } | ConvertTo-Json)
+$h20001 = @{ Authorization = "Bearer $($login.data.token)" }
 $body = @{ userId = 20001; slotIds = @(1, 2) } | ConvertTo-Json
-$grab = Invoke-RestMethod -Method Post "$BaseUrl/api/bookings" -ContentType "application/json" -Body $body
+$grab = Invoke-RestMethod -Method Post "$BaseUrl/api/bookings" -ContentType "application/json" -Body $body -Headers $h20001
 $grab | ConvertTo-Json -Depth 4
 
 Write-Host "`n[5] 发布约球动态 + ZSet 滚动分页查询..." -ForegroundColor Cyan
 $feedBody = @{ userId = 1001; venueId = 1; title = "明晚19点双打测试局"; content = "欢迎中羽3.0+球友" } | ConvertTo-Json
-Invoke-RestMethod -Method Post "$BaseUrl/api/feeds" -ContentType "application/json" -Body $feedBody | Out-Null
+$login1001 = Invoke-RestMethod -Method Post "$BaseUrl/api/auth/login" -ContentType "application/json" -Body (@{ userId = 1001 } | ConvertTo-Json)
+Invoke-RestMethod -Method Post "$BaseUrl/api/feeds" -ContentType "application/json" -Body $feedBody -Headers @{ Authorization = "Bearer $($login1001.data.token)" } | Out-Null
 Invoke-RestMethod "$BaseUrl/api/feeds/scroll?userId=1002&count=5" | ConvertTo-Json -Depth 5
 
 Start-Sleep -Seconds 2

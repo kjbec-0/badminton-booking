@@ -15,9 +15,11 @@ import urllib.error
 import urllib.request
 
 
-def request_json(method, url, body=None, timeout=10):
+def request_json(method, url, body=None, timeout=10, token=None):
     data = None
     headers = {"Content-Type": "application/json"}
+    if token:
+        headers["Authorization"] = "Bearer " + token
     if body is not None:
         data = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
@@ -71,13 +73,21 @@ def main():
         uid = 10000 + (i % unique_count)
         tasks.append({"userId": uid, "slotIds": slot_ids})
 
+    # 登录不计入压测耗时：每个唯一用户先换取 token（演示级登录）
+    print(f"[1.5/4] 为 {unique_count} 个用户登录签发 token（不计入压测耗时）...")
+    tokens = {}
+    for uid in sorted({t["userId"] for t in tasks}):
+        code, resp, _ = request_json("POST", f"{args.base}/api/auth/login", {"userId": uid})
+        assert code == 200, f"Login {uid} failed: {code} {resp}"
+        tokens[uid] = resp["data"]["token"]
+
     print(f"[2/4] 发起 {args.requests} 次抢场（并发 {args.concurrency}，时段 {slot_ids}，重复占比 {args.dup_ratio:.0%}）...")
     t0 = time.perf_counter()
     latencies = []
     stats = {"ok": 0, "sold_out": 0, "dup": 0, "error": 0}
 
     def worker(payload):
-        code, resp, ms = request_json("POST", f"{args.base}/api/bookings", payload)
+        code, resp, ms = request_json("POST", f"{args.base}/api/bookings", payload, token=tokens[payload["userId"]])
         return code, resp, ms
 
     with concurrent.futures.ThreadPoolExecutor(max_workers=args.concurrency) as pool:

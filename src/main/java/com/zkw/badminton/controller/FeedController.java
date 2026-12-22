@@ -26,7 +26,9 @@ public class FeedController {
 
     @Operation(summary = "发布约球动态（同步推送粉丝 ZSet 收件箱）")
     @PostMapping
-    public ApiResponse<FeedPost> publish(@Valid @RequestBody CreateFeedRequest req) {
+    public ApiResponse<FeedPost> publish(@Valid @RequestBody CreateFeedRequest req,
+                                       jakarta.servlet.http.HttpServletRequest http) {
+        com.zkw.badminton.common.AuthContext.requireSame(http, req.getUserId());
         return ApiResponse.ok(feedService.publish(req));
     }
 

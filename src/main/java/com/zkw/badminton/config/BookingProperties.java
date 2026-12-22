@@ -13,6 +13,13 @@ import org.springframework.data.redis.core.script.DefaultRedisScript;
 public class BookingProperties {
     private StreamConfig stream = new StreamConfig();
     private CacheConfig cache = new CacheConfig();
+    private AuthConfig auth = new AuthConfig();
+
+    @Data
+    public static class AuthConfig {
+        private boolean enabled = true;
+        private long tokenTtlMinutes = 120;
+    }
 
     @Data
     public static class StreamConfig {

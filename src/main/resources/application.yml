@@ -55,6 +55,9 @@ booking:
     block-ms: 1000
     pending-retry-ms: 3000
     max-delivery: 5
+  auth:
+    enabled: ${BOOKING_AUTH_ENABLED:true}
+    token-ttl-minutes: 120
   cache:
     null-ttl-minutes: 2
     venue-ttl-minutes: 30

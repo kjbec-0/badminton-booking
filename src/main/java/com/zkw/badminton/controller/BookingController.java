@@ -34,14 +34,19 @@ public class BookingController {
 
     @Operation(summary = "原子抢场（支持 1 小时或连续 2 小时，单次 Lua + Redis Stream 异步落库）")
     @PostMapping
-    public ResponseEntity<ApiResponse<GrabBookingResponse>> grab(@Valid @RequestBody GrabBookingRequest req) {
+    public ResponseEntity<ApiResponse<GrabBookingResponse>> grab(@Valid @RequestBody GrabBookingRequest req,
+                                                                       jakarta.servlet.http.HttpServletRequest http) {
+        com.zkw.badminton.common.AuthContext.requireSame(http, req.getUserId());
         GrabBookingResponse resp = bookingService.grab(req);
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok("已受理，异步落库中", resp));
     }
 
     @Operation(summary = "原子取消预约并归还库存（分布式锁 + 事务 + Lua，防双退）。演示环境无登录态，用 userId 参数校验订单归属")
     @DeleteMapping("/{orderId}")
-    public ApiResponse<CancelBookingResponse> cancel(@PathVariable Long orderId, @RequestParam Long userId) {
+    public ApiResponse<CancelBookingResponse> cancel(@PathVariable Long orderId,
+                                                  @RequestParam(required = false) Long userId,
+                                                  jakarta.servlet.http.HttpServletRequest http) {
+        userId = com.zkw.badminton.common.AuthContext.resolve(http, userId);
         return ApiResponse.ok("已取消并归还库存", bookingService.cancel(orderId, userId));
     }
 
@@ -53,7 +58,9 @@ public class BookingController {
 
     @Operation(summary = "查询某用户的订单列表")
     @GetMapping("/user/{userId}")
-    public ApiResponse<List<BookingOrder>> userOrders(@PathVariable Long userId) {
+    public ApiResponse<List<BookingOrder>> userOrders(@PathVariable Long userId,
+                                                  jakarta.servlet.http.HttpServletRequest http) {
+        com.zkw.badminton.common.AuthContext.requireSame(http, userId);
         return ApiResponse.ok(bookingService.listUserOrders(userId));
     }
 }

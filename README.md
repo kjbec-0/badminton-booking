@@ -109,7 +109,7 @@ python scripts/stress_test.py --slot-ids 1,2 --capacity 100 --requests 1000 --co
 
 - **0 超卖**：成功受理恒等于库存上限 100；落库完成后两个时段均为 `DB 剩余 = Redis 剩余 = 0`、有效订单明细 100，对账 `totalOversell = 0`、`totalDuplicates = 0`、`allBalanced = true`。
 - **取消预约专项**：对同一订单 20 个并发 `DELETE`，结果为 1 次 `200` + 19 次 `409`，取消后 DB 与 Redis 库存均回到总库存，对账通过；越权取消返回 `403`，取消后可重新预约同一时段。
-- **单元测试**：`mvn test` 共 26 个用例全部通过（含落库锁包事务顺序与幂等、Feed 同毫秒 offset、对账检测、取消预约流程、已开始时段不可取消）。
+- **单元测试**：`mvn test` 共 40 个用例全部通过（含落库锁包事务顺序与幂等、Feed 同毫秒 offset、对账检测、取消预约流程、已开始时段不可取消、登录态与越权校验）。
 
 > 说明：以上为单机、同机压测、仅 1000 次请求的小规模结果，吞吐与延迟受客户端同机争用影响，仅作该环境下的参考，不代表生产容量。
 
@@ -143,3 +143,9 @@ git remote add gitee  https://gitee.com/<你的用户名>/badminton-booking.git
 git push -u origin main
 git push -u gitee main
 ```
+
+## 演示级登录态与测试分层
+
+- **登录态**：POST /api/auth/login {userId} 签发随机 token 存入 Redis（`auth:token:<token>`，TTL 120 分钟），POST /api/auth/logout 使其失效。项目没有用户表与密码体系，因此这是**演示级**登录，只用于保证「请求身份 = 操作对象」，不是真正的身份认证。
+- **受保护接口**：`/api/bookings/**` 与 `POST /api/feeds` 需 `Authorization: Bearer <token>`；缺失或失效返回 `401`；请求体/路径中的 `userId` 与登录用户不一致返回 `403`；取消预约可省略 `userId` 参数。场馆查询、动态滚动查询与 `/api/admin/**` 仍开放（演示环境）。可用 `BOOKING_AUTH_ENABLED=false` 关闭。
+- **测试分层**：`mvn test` 含纯单元测试与 `AuthWebTest`（Spring MVC 上下文 + 真实拦截器/控制器/异常处理，服务层 Mock，不依赖外部服务）；`AuthFlowIT` 为全上下文集成测试（真实 MySQL + Redis），默认不运行，用 `scripts\run_it.ps1` 执行。因本机未启用 Docker，暂未使用 Testcontainers。
