@@ -41,7 +41,7 @@ public class BookingController {
         return ResponseEntity.status(HttpStatus.ACCEPTED).body(ApiResponse.ok("已受理，异步落库中", resp));
     }
 
-    @Operation(summary = "原子取消预约并归还库存（分布式锁 + 事务 + Lua，防双退）。演示环境无登录态，用 userId 参数校验订单归属")
+    @Operation(summary = "原子取消预约并归还库存（分布式锁 + 事务 + Lua，防双退；启用登录态时 userId 可省略，若提供需与登录用户一致）")
     @DeleteMapping("/{orderId}")
     public ApiResponse<CancelBookingResponse> cancel(@PathVariable Long orderId,
                                                   @RequestParam(required = false) Long userId,
@@ -50,10 +50,11 @@ public class BookingController {
         return ApiResponse.ok("已取消并归还库存", bookingService.cancel(orderId, userId));
     }
 
-    @Operation(summary = "查询订单及明细")
+    @Operation(summary = "查询订单及明细（校验订单归属，仅允许查看本人订单）")
     @GetMapping("/{orderId}")
-    public ApiResponse<Map<String, Object>> detail(@PathVariable Long orderId) {
-        return ApiResponse.ok(bookingService.getOrderDetail(orderId));
+    public ApiResponse<Map<String, Object>> detail(@PathVariable Long orderId,
+                                                   jakarta.servlet.http.HttpServletRequest http) {
+        return ApiResponse.ok(bookingService.getOrderDetail(orderId, com.zkw.badminton.common.AuthContext.current(http)));
     }
 
     @Operation(summary = "查询某用户的订单列表")

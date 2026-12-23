@@ -21,6 +21,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.ArgumentMatchers.anyList;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
 @ExtendWith(MockitoExtension.class)
@@ -36,7 +40,6 @@ class ReconcileServiceTest {
     @BeforeEach
     void setUp() {
         service = new ReconcileService(slotMapper, itemMapper, redis);
-        when(redis.opsForValue()).thenReturn(valueOps);
     }
 
     private CourtSlot slot(long id, int total, int stock) {
@@ -51,12 +54,6 @@ class ReconcileServiceTest {
         return s;
     }
 
-    private void stubSlot(long id, int active, int dup, String redisStock) {
-        when(itemMapper.countActiveBySlotId(id)).thenReturn(active);
-        when(itemMapper.countDuplicatesBySlotId(id)).thenReturn(dup);
-        when(valueOps.get("slot:stock:" + id)).thenReturn(redisStock);
-    }
-
     @SuppressWarnings("unchecked")
     private static List<SlotReconcileItemDTO> items(Map<String, Object> report) {
         return (List<SlotReconcileItemDTO>) report.get("items");
@@ -64,12 +61,16 @@ class ReconcileServiceTest {
 
     @Test
     void consistentSlotsIncludingFullyCanceledOneAreBalanced() {
+        when(redis.opsForValue()).thenReturn(valueOps);
         when(slotMapper.selectList(any())).thenReturn(List.of(
                 slot(1, 100, 97),   // 3 张有效订单
                 slot(2, 100, 100)   // 全部取消后库存已归还
         ));
-        stubSlot(1, 3, 0, "97");
-        stubSlot(2, 0, 0, "100");
+        when(itemMapper.countActiveGroupBySlot()).thenReturn(List.of(
+                new BookingOrderItemMapper.SlotCount(1L, 3)
+        ));
+        when(itemMapper.countDuplicatesGroupBySlot()).thenReturn(List.of());
+        when(valueOps.multiGet(List.of("slot:stock:1", "slot:stock:2"))).thenReturn(List.of("97", "100"));
 
         Map<String, Object> report = service.reconcileAll();
 
@@ -77,12 +78,21 @@ class ReconcileServiceTest {
         assertEquals(0, report.get("unbalancedSlots"));
         assertEquals(0, report.get("totalOversell"));
         assertEquals(0, report.get("totalDuplicates"));
+        // 批量校验：无论多少时段，均只触发 1 次 Redis MGET 与 1 次各自 GROUP BY SQL
+        verify(valueOps, times(1)).multiGet(anyList());
+        verify(itemMapper, times(1)).countActiveGroupBySlot();
+        verify(itemMapper, times(1)).countDuplicatesGroupBySlot();
     }
 
     @Test
     void redisDriftIsDetectedEvenWhenDbIsBalanced() {
+        when(redis.opsForValue()).thenReturn(valueOps);
         when(slotMapper.selectList(any())).thenReturn(List.of(slot(1, 100, 97)));
-        stubSlot(1, 3, 0, "95");   // Redis 少了 2，意味着取消后 Redis 未归还或脏扣减
+        when(itemMapper.countActiveGroupBySlot()).thenReturn(List.of(
+                new BookingOrderItemMapper.SlotCount(1L, 3)
+        ));
+        when(itemMapper.countDuplicatesGroupBySlot()).thenReturn(List.of());
+        when(valueOps.multiGet(List.of("slot:stock:1"))).thenReturn(List.of("95"));   // Redis 少了 2
 
         Map<String, Object> report = service.reconcileAll();
 
@@ -96,8 +106,15 @@ class ReconcileServiceTest {
 
     @Test
     void oversellAndDuplicatePairsAreCounted() {
+        when(redis.opsForValue()).thenReturn(valueOps);
         when(slotMapper.selectList(any())).thenReturn(List.of(slot(1, 1, 0)));
-        stubSlot(1, 3, 2, "0");   // 库存仅 1 却有 3 条有效明细，且 2 组 (user, slot) 重复
+        when(itemMapper.countActiveGroupBySlot()).thenReturn(List.of(
+                new BookingOrderItemMapper.SlotCount(1L, 3)
+        ));
+        when(itemMapper.countDuplicatesGroupBySlot()).thenReturn(List.of(
+                new BookingOrderItemMapper.SlotCount(1L, 2)
+        ));
+        when(valueOps.multiGet(List.of("slot:stock:1"))).thenReturn(List.of("0"));
 
         Map<String, Object> report = service.reconcileAll();
 
@@ -108,12 +125,29 @@ class ReconcileServiceTest {
 
     @Test
     void unwarmedRedisKeyIsNotTreatedAsMismatch() {
+        when(redis.opsForValue()).thenReturn(valueOps);
         when(slotMapper.selectList(any())).thenReturn(List.of(slot(1, 50, 50)));
-        stubSlot(1, 0, 0, null);
+        when(itemMapper.countActiveGroupBySlot()).thenReturn(List.of());
+        when(itemMapper.countDuplicatesGroupBySlot()).thenReturn(List.of());
+        when(valueOps.multiGet(List.of("slot:stock:1"))).thenReturn(java.util.Collections.singletonList(null));
 
         Map<String, Object> report = service.reconcileAll();
 
         assertEquals(true, report.get("allBalanced"));
         assertEquals(null, items(report).get(0).getRedisRemainingStock());
+    }
+
+    @Test
+    void emptySlotListSkipsBatchQueriesAndRedisMget() {
+        when(slotMapper.selectList(any())).thenReturn(List.of());
+
+        Map<String, Object> report = service.reconcileAll();
+
+        assertEquals(true, report.get("allBalanced"));
+        assertEquals(0, report.get("totalSlots"));
+        assertTrue(items(report).isEmpty());
+        verify(itemMapper, never()).countActiveGroupBySlot();
+        verify(itemMapper, never()).countDuplicatesGroupBySlot();
+        verify(redis, never()).opsForValue();
     }
 }

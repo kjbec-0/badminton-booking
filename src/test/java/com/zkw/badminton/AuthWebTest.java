@@ -130,6 +130,29 @@ class AuthWebTest {
     }
 
     @Test
+    void orderDetailWithoutTokenIs401() throws Exception {
+        mvc.perform(get("/api/bookings/7")).andExpect(status().isUnauthorized());
+        verify(bookingService, never()).getOrderDetail(anyLong(), any());
+    }
+
+    @Test
+    void orderDetailPassesLoggedInUserId() throws Exception {
+        when(bookingService.getOrderDetail(7L, 1001L)).thenReturn(java.util.Map.of("order", java.util.Map.of("id", 7L)));
+        mvc.perform(get("/api/bookings/7").header("Authorization", "Bearer tok-1001"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.order.id").value(7));
+        verify(bookingService).getOrderDetail(7L, 1001L);
+    }
+
+    @Test
+    void orderDetailForAnotherUserIs403() throws Exception {
+        when(bookingService.getOrderDetail(7L, 1001L))
+                .thenThrow(new com.zkw.badminton.common.BizException(403, "无权查看他人订单"));
+        mvc.perform(get("/api/bookings/7").header("Authorization", "Bearer tok-1001"))
+                .andExpect(status().isForbidden());
+    }
+
+    @Test
     void publishFeedAsAnotherUserIs403() throws Exception {
         mvc.perform(post("/api/feeds").header("Authorization", "Bearer tok-1001")
                         .contentType(MediaType.APPLICATION_JSON)

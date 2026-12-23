@@ -151,6 +151,7 @@ class BookingCancelTest {
         ArgumentCaptor<List<String>> keys = ArgumentCaptor.forClass(List.class);
         verify(redis).execute(eq(cancelScript), keys.capture(), eq("2"), eq("1001"));
         assertEquals(List.of("slot:stock:1", "slot:stock:2", "slot:booked:1", "slot:booked:2"), keys.getValue());
+        verify(itemMapper, org.mockito.Mockito.times(1)).selectList(any());
     }
 
     @Test
@@ -271,5 +272,28 @@ class BookingCancelTest {
         assertEquals(409, ex.getCode());
         verify(tx, never()).execute(any());
         verify(redis, never()).execute(eq(unlockScript), anyList(), any());
+    }
+
+    @Test
+    void orderDetailRejectsOtherUserBeforeLoadingItems() {
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(order(2002L, 1));
+
+        BizException ex = assertThrows(BizException.class, () -> service.getOrderDetail(ORDER_ID, USER_ID));
+
+        assertEquals(403, ex.getCode());
+        verify(itemMapper, never()).selectList(any());
+    }
+
+    @Test
+    void orderDetailAllowsOwnerAndNullWhenAuthDisabled() {
+        when(orderMapper.selectById(ORDER_ID)).thenReturn(order(USER_ID, 1));
+        when(itemMapper.selectList(any())).thenReturn(List.of(item(1L)));
+
+        var owned = service.getOrderDetail(ORDER_ID, USER_ID);
+        assertEquals(ORDER_ID, ((BookingOrder) owned.get("order")).getId());
+        assertEquals(1, ((List<?>) owned.get("items")).size());
+
+        var noAuth = service.getOrderDetail(ORDER_ID, null);
+        assertEquals(ORDER_ID, ((BookingOrder) noAuth.get("order")).getId());
     }
 }

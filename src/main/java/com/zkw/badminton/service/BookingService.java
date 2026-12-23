@@ -194,11 +194,7 @@ public class BookingService {
             throw new BizException(409, "订单已取消，请勿重复操作");
         }
 
-        List<Long> slotIds = bookingOrderItemMapper.selectList(
-                        new LambdaQueryWrapper<BookingOrderItem>()
-                                .eq(BookingOrderItem::getOrderId, orderId)
-                                .eq(BookingOrderItem::getStatus, 1))
-                .stream().map(BookingOrderItem::getSlotId).sorted().toList();
+        List<Long> slotIds = activeSlotIds.stream().sorted().toList();
         if (slotIds.isEmpty()) {
             throw new BizException(409, "订单无有效明细，无需取消");
         }
@@ -239,9 +235,16 @@ public class BookingService {
     }
 
     public Map<String, Object> getOrderDetail(Long orderId) {
+        return getOrderDetail(orderId, null);
+    }
+
+    public Map<String, Object> getOrderDetail(Long orderId, Long currentUserId) {
         BookingOrder order = bookingOrderMapper.selectById(orderId);
         if (order == null) {
             throw new BizException(404, "订单不存在或仍在异步落库中");
+        }
+        if (currentUserId != null && !order.getUserId().equals(currentUserId)) {
+            throw new BizException(403, "无权查看他人订单");
         }
         List<BookingOrderItem> items = bookingOrderItemMapper.selectList(
                 new LambdaQueryWrapper<BookingOrderItem>().eq(BookingOrderItem::getOrderId, orderId)
