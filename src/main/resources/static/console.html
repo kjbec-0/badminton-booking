@@ -38,21 +38,25 @@
   .kv { display:flex; gap:18px; flex-wrap:wrap; margin:6px 0; }
   .kv div { background:#f9fafb; border:1px solid var(--bd); border-radius:8px; padding:6px 12px; }
   .kv b { font-size:18px; display:block; }
+  tr.past td { color:var(--mute); background:#f9fafb; }
+  .recon-bar { display:flex; align-items:center; flex-wrap:wrap; gap:10px; margin:8px 0 4px; font-size:13px; }
 </style>
 </head>
 <body>
 <header>
-  <h1>🏸 羽毛球场馆预约平台 · 演示控制台</h1>
-  <small>Spring Boot 3 + Redis（Lua / Stream / GEO / ZSet）+ MySQL 8 &nbsp;|&nbsp; <a href="/swagger-ui.html" style="color:#93c5fd">Swagger UI</a></small>
+  <h1>🏸 羽毛球场馆预约平台 · 开发者控制台</h1>
+  <small>Spring Boot 3 + Redis（Lua / Stream / GEO / ZSet）+ MySQL 8 &nbsp;|&nbsp; <a href="/" style="color:#93c5fd">← 返回用户端</a> &nbsp;|&nbsp; <a href="/swagger-ui.html" style="color:#93c5fd">Swagger UI</a></small>
 </header>
 
 <main>
   <!-- 0. 初始化 -->
   <section>
     <h2>0. 初始化 / 预热</h2>
-    <div class="tip">首次演示先预热时段库存到 Redis 并同步场馆 GEO 索引。</div>
-    <button onclick="adminPost('/api/admin/slots/preload')">预热时段库存 → Redis</button>
-    <button onclick="adminPost('/api/admin/venues/geo-sync')">同步场馆 → Redis GEO</button>
+    <div class="tip">首次演示可一键生成未来 7 天×每馆 4 片场地的标准时段并预热 Redis / GEO，也可单独预热或同步索引。</div>
+    <button onclick="adminPost('/api/admin/demo/init', this)">初始化 7 天演示时段</button>
+    <button class="sec" onclick="adminPost('/api/admin/slots/preload', this)">预热时段库存 → Redis</button>
+    <button class="sec" onclick="adminPost('/api/admin/venues/geo-sync', this)">同步场馆 → Redis GEO</button>
+    <div class="tip" id="adminStatus" style="margin:4px 0 0"></div>
   </section>
 
   <!-- 1. GEO -->
@@ -83,11 +87,13 @@
     <div class="tip">勾选 1 个时段=1 小时；勾选同场地相邻 2 个时段=连续 2 小时（原子全成功或全失败）。</div>
     <label>场馆 ID <input id="slotVenue" type="number" value="1"></label>
     <label>日期 <input id="slotDate" type="text" placeholder="yyyy-MM-dd" style="width:120px"></label>
-    <label>用户 ID <input id="userId" type="number" value="20001" onchange="authToken=null;$('loginState').textContent='未登录'"></label>
-    <button class="sec" onclick="login()">登录</button> <span class="tip" id="loginState">未登录（操作时会自动登录）</span>
+    <label>用户 ID <input id="userId" type="number" value="20001" onchange="onUserIdChange()"></label>
+    <button class="sec" onclick="login()">登录</button>
+    <button class="sec" id="logoutBtn" onclick="logout()" disabled>退出登录</button>
+    <span class="tip" id="loginState">未登录（操作时会自动登录）</span><br>
     <button class="sec" onclick="loadSlots()">加载时段</button>
     <button onclick="grab()">抢场（已勾选）</button>
-    <table id="slotTbl"><thead><tr><th></th><th>时段ID</th><th>场地</th><th>时间</th><th>价格</th><th>DB 库存</th></tr></thead><tbody></tbody></table>
+    <table id="slotTbl"><thead><tr><th></th><th>时段ID</th><th>场地</th><th>时间</th><th>价格</th><th>DB 库存</th><th>状态</th></tr></thead><tbody></tbody></table>
   </section>
 
   <!-- 4. 订单与取消 -->
@@ -101,7 +107,7 @@
   <!-- 5. Feed -->
   <section>
     <h2>5. 约球动态（ZSet 游标滚动分页）</h2>
-    <div class="tip">发布者 1001 的粉丝为 1002/1003/1004；用粉丝 ID 查看其 ZSet 收件箱，留空查看全局动态。</div>
+    <div class="tip">发布者 1001 的粉丝为 1002/1003/1004；用粉丝 ID 查看其 ZSet 收件箱，留空查看全局动态。发布动态会为发布者独立获取 token，不覆盖上方抢场「用户 ID」。</div>
     <label>发布者 <input id="feedAuthor" type="number" value="1001"></label>
     <label>场馆 <input id="feedVenue" type="number" value="1"></label><br>
     <input class="wide" id="feedTitle" type="text" placeholder="标题" value="今晚 19 点双打缺 1 人" style="margin-bottom:6px"><br>
@@ -126,6 +132,16 @@
     <label><input type="checkbox" id="autoPending" onchange="togglePending()"> 每 2s 自动刷新 Pending</label>
     <div class="kv" id="reconKv"></div>
     <div class="kv" id="pendKv"></div>
+    <div class="recon-bar" id="reconBar" style="display:none">
+      <label style="margin:0"><input type="checkbox" id="reconOnlyErr" checked onchange="renderReconTable()"> 仅看异常时段</label>
+      <label style="margin:0">展示行数 <select id="reconLimit" onchange="renderReconTable()">
+        <option value="50" selected>前 50 行</option>
+        <option value="200">前 200 行</option>
+        <option value="500">前 500 行</option>
+        <option value="0">全部</option>
+      </select></label>
+      <span class="tip" id="reconTableTip" style="margin:0"></span>
+    </div>
     <table id="reconTbl" style="display:none"><thead><tr><th>时段</th><th>总库存</th><th>DB 剩余</th><th>Redis 剩余</th><th>有效订单</th><th>重复对</th><th>结果</th></tr></thead><tbody></tbody></table>
   </section>
 
@@ -138,8 +154,10 @@
 <script>
 const $ = id => document.getElementById(id);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const pad = n => String(n).padStart(2, '0');
 const today = new Date(Date.now() - new Date().getTimezoneOffset()*60000).toISOString().slice(0,10);
 $('slotDate').value = today;
+const slotStarted = s => new Date(`${s.slotDate}T${pad(s.startHour)}:00:00`).getTime() <= Date.now();
 
 function log(line) {
   const el = $('logOut');
@@ -147,10 +165,11 @@ function log(line) {
 }
 
 // 雪花订单 ID 超过 JS 安全整数，后端对超范围 Long 输出字符串；这里统一按字符串处理 orderId，避免精度丢失
-async function api(method, url, body) {
+async function api(method, url, body, opts = {}) {
   const t0 = performance.now();
   const headers = body ? {'Content-Type': 'application/json'} : {};
-  if (authToken) headers['Authorization'] = 'Bearer ' + authToken;
+  const token = opts.token !== undefined ? opts.token : authToken;
+  if (token) headers['Authorization'] = 'Bearer ' + token;
   const resp = await fetch(url, {
     method,
     headers,
@@ -159,14 +178,31 @@ async function api(method, url, body) {
   let json = null;
   try { json = await resp.json(); } catch (e) { /* ignore */ }
   const ms = (performance.now() - t0).toFixed(1);
+  if (resp.status === 401 && opts.token === undefined && authToken) {
+    authToken = null;
+    authUserId = null;
+    updateAuthUI('登录已失效，请重新登录');
+  }
   log(`${method} ${url} -> HTTP ${resp.status} (${ms}ms) ${json ? (json.message || '') : ''}`);
   return { status: resp.status, ok: resp.ok, body: json, ms };
 }
 const show = (id, obj) => { $(id).textContent = typeof obj === 'string' ? obj : JSON.stringify(obj, null, 2); };
 
-async function adminPost(url) {
-  const r = await api('POST', url);
-  log(JSON.stringify(r.body?.data));
+async function adminPost(url, btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await api('POST', url);
+    if (r.ok && r.body?.data) {
+      const msg = JSON.stringify(r.body.data);
+      $('adminStatus').textContent = `最近执行：${url} -> ${msg}`;
+      log(msg);
+      if (url.includes('demo/init') || url.includes('preload')) loadSlots();
+    } else {
+      $('adminStatus').textContent = `执行失败：${r.body?.message || r.status}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
 }
 
 async function nearby() {
@@ -192,17 +228,51 @@ async function penetrationTest() {
 
 async function loadSlots() {
   const r = await api('GET', `/api/venues/${$('slotVenue').value}/slots?date=${$('slotDate').value}`);
-  const rows = (r.body?.data || []).map(s =>
-    `<tr><td><input type="checkbox" class="slotChk" value="${esc(s.id)}"></td><td>${esc(s.id)}</td><td>${esc(s.courtNo)} 号场</td><td>${esc(s.startHour)}:00-${esc(s.endHour)}:00</td><td>¥${esc(s.price)}</td><td>${esc(s.stock)}/${esc(s.totalStock)}</td></tr>`);
-  $('slotTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="6">该日期无时段</td></tr>';
+  const rows = (r.body?.data || []).map(s => {
+    const started = slotStarted(s);
+    const soldOut = s.stock <= 0;
+    const statusTag = started
+      ? '<span class="tag gray">已开始（不可取消）</span>'
+      : (soldOut ? '<span class="tag bad">已订满</span>' : '<span class="tag ok">可约</span>');
+    return `<tr class="${started ? 'past' : ''}"><td><input type="checkbox" class="slotChk" value="${esc(s.id)}"></td><td>${esc(s.id)}</td><td>${esc(s.courtNo)} 号场</td><td>${pad(s.startHour)}:00-${pad(s.endHour)}:00</td><td>¥${esc(s.price)}</td><td>${esc(s.stock)}/${esc(s.totalStock)}</td><td>${statusTag}</td></tr>`;
+  });
+  $('slotTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="7">该日期无时段</td></tr>';
 }
-// 演示级登录：按用户 ID 换取 token，之后预约/取消/发动态都带 Authorization 头
+// 演示级登录：按用户 ID 换取 token，之后预约/取消都带 Authorization 头
 let authToken = null;
+let authUserId = null;
+function updateAuthUI(msg) {
+  $('logoutBtn').disabled = !authToken;
+  if (msg) {
+    $('loginState').textContent = msg;
+  } else {
+    $('loginState').textContent = authToken ? `已登录：用户 ${authUserId}` : '未登录（操作时会自动登录）';
+  }
+}
+function onUserIdChange() {
+  authToken = null;
+  authUserId = null;
+  updateAuthUI('未登录（用户 ID 已变更，请重新登录）');
+}
 async function login() {
   authToken = null;
-  const r = await api('POST', '/api/auth/login', { userId: Number($('userId').value) });
-  if (r.ok) { authToken = r.body.data.token; $('loginState').textContent = '已登录：用户 ' + r.body.data.userId; }
-  else { $('loginState').textContent = '登录失败：' + (r.body?.message || r.status); }
+  authUserId = null;
+  const r = await api('POST', '/api/auth/login', { userId: Number($('userId').value) }, { token: '' });
+  if (r.ok) {
+    authToken = r.body.data.token;
+    authUserId = r.body.data.userId;
+    updateAuthUI();
+  } else {
+    updateAuthUI('登录失败：' + (r.body?.message || r.status));
+  }
+}
+async function logout() {
+  const token = authToken;
+  if (!token) { updateAuthUI(); return; }
+  const r = await api('POST', '/api/auth/logout', undefined, { token });
+  authToken = null;
+  authUserId = null;
+  updateAuthUI(r.ok ? '已退出登录' : `已清除本地登录态（服务端返回 ${r.status}）`);
 }
 
 async function grab() {
@@ -228,32 +298,73 @@ async function loadOrders() {
   $('orderTbl').querySelector('tbody').innerHTML = rows.join('') || '<tr><td colspan="7">暂无订单</td></tr>';
 }
 async function cancelOrder(orderId) {
+  if (!authToken) await login();
   if (!confirm('确认取消订单 ' + orderId + '？')) return;
   const r = await api('DELETE', `/api/bookings/${orderId}`);
   alert(r.ok ? '已取消并归还库存：' + JSON.stringify(r.body.data) : `失败：${r.body?.message}`);
   loadOrders(); loadSlots();
 }
 
+// 为动态发布者单独维护 token，不覆盖上方抢场的「用户 ID」与登录态
+const feedTokens = new Map();
+async function getFeedToken(uid) {
+  const key = String(uid);
+  if (feedTokens.has(key)) return feedTokens.get(key);
+  const r = await api('POST', '/api/auth/login', { userId: Number(uid) }, { token: '' });
+  if (!r.ok || !r.body?.data?.token) {
+    throw new Error(`发布者 ${uid} 登录失败：${r.body?.message || r.status}`);
+  }
+  const token = r.body.data.token;
+  feedTokens.set(key, token);
+  return token;
+}
+async function postFeedWithAuthorToken(uid, payload, tokenOverride) {
+  const token = tokenOverride || await getFeedToken(uid);
+  let r = await api('POST', '/api/feeds', payload, { token });
+  if (r.status === 401 && !tokenOverride) {
+    feedTokens.delete(String(uid));
+    const fresh = await getFeedToken(uid);
+    r = await api('POST', '/api/feeds', payload, { token: fresh });
+  }
+  return r;
+}
+
 async function publishFeed(silent) {
-  await ensureLoginAs($('feedAuthor').value);
-  const r = await api('POST', '/api/feeds', {
-    userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
-    title: $('feedTitle').value, content: $('feedContent').value
-  });
+  const uid = Number($('feedAuthor').value);
+  if (!uid || uid < 1) { alert('请输入有效的发布者用户 ID'); return null; }
+  let r;
+  try {
+    r = await postFeedWithAuthorToken(uid, {
+      userId: uid, venueId: Number($('feedVenue').value),
+      title: $('feedTitle').value, content: $('feedContent').value
+    });
+  } catch (e) {
+    log(e.message);
+    alert(e.message);
+    return null;
+  }
   if (!silent) log('动态已发布：' + JSON.stringify(r.body?.data));
   return r;
 }
 async function burstFeeds() {
-  await ensureLoginAs($('feedAuthor').value);
-  await Promise.all([1,2,3,4,5].map(i => api('POST', '/api/feeds', {
-    userId: Number($('feedAuthor').value), venueId: Number($('feedVenue').value),
+  const uid = Number($('feedAuthor').value);
+  if (!uid || uid < 1) { alert('请输入有效的发布者用户 ID'); return; }
+  let token;
+  try {
+    token = await getFeedToken(uid);
+  } catch (e) {
+    log(e.message);
+    alert(e.message);
+    return;
+  }
+  const results = await Promise.all([1,2,3,4,5].map(i => postFeedWithAuthorToken(uid, {
+    userId: uid, venueId: Number($('feedVenue').value),
     title: `并发动态 #${i}`, content: '同一时刻并发发布，用于验证同毫秒 offset'
-  })));
-}
-
-async function ensureLoginAs(uid) {
-  $('userId').value = uid;  // 发布者即当前登录用户
-  await login();
+  }, token)));
+  if (results.some(r => r.status === 401)) {
+    feedTokens.delete(String(uid));
+    log('发布者 token 已失效，已清除缓存，请重试连发 5 条');
+  }
 }
 
 let cursor = { maxTime: null, offset: 0 };
@@ -273,18 +384,38 @@ async function scrollFeed(reset) {
   $('cursorInfo').textContent = `游标：maxTime=${d.minTime}, offset=${d.offset}, hasMore=${d.hasMore}`;
 }
 
+let lastReconData = null;
 async function reconcile() {
   const r = await api('GET', '/api/admin/reconcile');
   const d = r.body?.data; if (!d) return;
+  lastReconData = d;
   $('reconKv').innerHTML =
-    `<div><b>${d.totalSlots}</b>时段总数</div>` +
-    `<div><b style="color:${d.unbalancedSlots ? 'var(--bad)' : 'var(--ok)'}">${d.unbalancedSlots}</b>不平衡时段</div>` +
-    `<div><b style="color:${d.totalOversell ? 'var(--bad)' : 'var(--ok)'}">${d.totalOversell}</b>超卖数量</div>` +
-    `<div><b style="color:${d.totalDuplicates ? 'var(--bad)' : 'var(--ok)'}">${d.totalDuplicates}</b>重复预约对</div>` +
+    `<div><b>${esc(d.totalSlots)}</b>时段总数</div>` +
+    `<div><b style="color:${d.unbalancedSlots ? 'var(--bad)' : 'var(--ok)'}">${esc(d.unbalancedSlots)}</b>不平衡时段</div>` +
+    `<div><b style="color:${d.totalOversell ? 'var(--bad)' : 'var(--ok)'}">${esc(d.totalOversell)}</b>超卖数量</div>` +
+    `<div><b style="color:${d.totalDuplicates ? 'var(--bad)' : 'var(--ok)'}">${esc(d.totalDuplicates)}</b>重复预约对</div>` +
     `<div><b style="color:${d.allBalanced ? 'var(--ok)' : 'var(--bad)'}">${d.allBalanced ? '通过 ✅' : '异常 ❌'}</b>总体结论</div>`;
+  $('reconBar').style.display = '';
   $('reconTbl').style.display = '';
-  $('reconTbl').querySelector('tbody').innerHTML = d.items.map(i =>
-    `<tr><td>#${esc(i.slotId)} (${esc(i.slotDate)} ${esc(i.startHour)}:00)</td><td>${esc(i.totalStock)}</td><td>${esc(i.dbRemainingStock)}</td><td>${esc(i.redisRemainingStock ?? '未预热')}</td><td>${esc(i.activeOrderItems)}</td><td>${esc(i.duplicatePairs)}</td>` +
+  renderReconTable();
+}
+function renderReconTable() {
+  if (!lastReconData) return;
+  const all = lastReconData.items || [];
+  const onlyErr = $('reconOnlyErr').checked;
+  const limit = Number($('reconLimit').value);
+  const filtered = onlyErr ? all.filter(i => !i.balanced) : all;
+  const shown = limit > 0 ? filtered.slice(0, limit) : filtered;
+  const truncated = limit > 0 && filtered.length > limit;
+  $('reconTableTip').textContent = `${onlyErr ? '异常' : '匹配'} ${filtered.length} / 总计 ${all.length} 条，当前展示 ${shown.length} 条${truncated ? '（已按上限截断）' : ''}`;
+  if (!shown.length) {
+    $('reconTbl').querySelector('tbody').innerHTML = onlyErr
+      ? `<tr><td colspan="7" style="color:var(--mute)">全部 ${esc(all.length)} 个时段均已平衡，无异常记录（取消勾选「仅看异常时段」可查看明细）</td></tr>`
+      : '<tr><td colspan="7" style="color:var(--mute)">无时段数据</td></tr>';
+    return;
+  }
+  $('reconTbl').querySelector('tbody').innerHTML = shown.map(i =>
+    `<tr><td>#${esc(i.slotId)} 馆${esc(i.venueId)}·${esc(i.courtNo)}号 (${esc(i.slotDate)} ${pad(i.startHour)}:00)</td><td>${esc(i.totalStock)}</td><td>${esc(i.dbRemainingStock)}</td><td>${esc(i.redisRemainingStock ?? '未预热')}</td><td>${esc(i.activeOrderItems)}</td><td>${esc(i.duplicatePairs)}</td>` +
     `<td><span class="tag ${i.balanced ? 'ok' : 'bad'}">${i.balanced ? 'OK' : esc(i.note)}</span></td></tr>`).join('');
 }
 async function pending() {
